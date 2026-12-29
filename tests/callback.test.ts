@@ -93,6 +93,57 @@ describe('signatures', () => {
 });
 
 describe('the body', () => {
+  const oversize = () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 32) return controller.close();
+        pulled++;
+        controller.enqueue(chunk);
+      },
+    });
+    return { body, pulled: () => pulled };
+  };
+
+  test('a body declared over 64 KiB gets 413 without reading the stream', async () => {
+    const t = setup();
+    const source = oversize();
+    const request = new Request('http://localhost/voice/callback', { method: 'POST', body: source.body, duplex: 'half', headers: { 'content-length': String(32 * 1024 * 1024) } } as RequestInit);
+    const response = await t.app.callback(request);
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), { error: 'The body is too large.' });
+    assert.ok(source.pulled() <= 1, `read ${source.pulled()} chunks`);
+  });
+
+  test('a streamed body over 64 KiB without content-length gets 413 after a few chunks', async () => {
+    const t = setup();
+    const source = oversize();
+    const request = new Request('http://localhost/voice/callback', { method: 'POST', body: source.body, duplex: 'half' } as RequestInit);
+    const response = await t.app.callback(request);
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), { error: 'The body is too large.' });
+    assert.ok(source.pulled() < 8, `read ${source.pulled()} chunks`);
+  });
+
+  test('a signed body of exactly 64 KiB split across chunks is still verified', async () => {
+    const t = setup();
+    const base = JSON.stringify(question({ padding: '' }));
+    const raw = JSON.stringify(question({ padding: 'x'.repeat(64 * 1024 - base.length) }));
+    const signed = sign(raw, SALES.secret, { timestampSeconds: t.clock.now / 1000 });
+    const bytes = Buffer.from(raw);
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.length) return controller.close();
+        controller.enqueue(new Uint8Array(bytes.subarray(offset, offset + 4096)));
+        offset += 4096;
+      },
+    });
+    const response = await t.app.callback(new Request('http://localhost/voice/callback', { method: 'POST', body, duplex: 'half', headers: signed.headers } as RequestInit));
+    assert.equal(response.status, 200);
+  });
+
   test('a body over 64 KiB gets 413 before anything is read', async () => {
     const t = setup();
     const raw = JSON.stringify(question({ padding: 'x'.repeat(64 * 1024) }));
