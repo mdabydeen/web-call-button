@@ -7,7 +7,7 @@ export interface Department {
   label: string;
   // The voice number of the department, E.164. Customers and agents of the department get tokens bound to it.
   number: string;
-  // Rung when no agent of the department is online. null means the callback answers busy instead.
+  // Rung when no agent of the department is online. It must be a different phone, not this department's voice number. null means the callback answers busy instead.
   fallbackPhone: string | null;
   callbackSecret: string;
 }
@@ -83,6 +83,7 @@ export function parseDepartments(env: NodeJS.ProcessEnv): Department[] {
     seenNumbers.add(number);
     const fallback = item.fallbackPhone ?? null;
     if (fallback !== null && (typeof fallback !== 'string' || !E164.test(fallback))) throw new ConfigError(`The fallback phone of "${id}" must be an E.164 number, or left out.`);
+    if (fallback === number) throw new ConfigError(`The fallback phone of "${id}" is its own voice number. It has to be a phone that people answer.`);
     const secret = text(env, `CALLBACK_SECRET_${id.toUpperCase()}`);
     if (secret === '') throw new ConfigError(`CALLBACK_SECRET_${id.toUpperCase()} is not set. It is the callback secret of the number of "${id}".`);
     return {

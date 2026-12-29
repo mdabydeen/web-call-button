@@ -145,6 +145,11 @@ describe('DEPARTMENTS', () => {
     for (const fallbackPhone of [undefined, null]) assert.equal(parseDepartments(departmentsEnv([{ id: 'sales', number: SALES.number, fallbackPhone }]))[0]?.fallbackPhone, null);
   });
 
+  test('a fallback phone cannot be the voice number of its own department', () => {
+    rejectsWith(() => parseDepartments(departmentsEnv([{ id: 'sales', number: SALES.number, fallbackPhone: SALES.number }])), 'The fallback phone of "sales" is its own voice number. It has to be a phone that people answer.');
+    assert.equal(parseDepartments(departmentsEnv([{ id: 'sales', number: SALES.number, fallbackPhone: SUPPORT.number }]))[0]?.fallbackPhone, SUPPORT.number);
+  });
+
   test('every department needs the callback secret of its own number', () => {
     rejectsWith(() => testConfig({ CALLBACK_SECRET_SUPPORT: undefined }), 'CALLBACK_SECRET_SUPPORT is not set. It is the callback secret of the number of "support".');
     rejectsWith(() => testConfig({ CALLBACK_SECRET_SALES: '  ' }), /^CALLBACK_SECRET_SALES is not set/);
