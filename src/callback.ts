@@ -8,6 +8,7 @@ import type { State } from './state';
 
 const MAX_BODY = 64 * 1024;
 const UNAUTHORIZED = { error: 'Invalid signature' };
+const TOO_LARGE = { error: 'The body is too large.' };
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
@@ -44,8 +45,27 @@ export function createCallback(deps: CallbackDeps): (req: Request) => Promise<Re
   const { config, state, now } = deps;
 
   return async (req) => {
-    const raw = Buffer.from(await req.arrayBuffer());
-    if (raw.length > MAX_BODY) return reply({ error: 'The body is too large.' }, 413);
+    // content-length is an early exit; the stream cap below enforces the limit for bodies that lie about or omit it.
+    const declared = Number(req.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_BODY) return reply(TOO_LARGE, 413);
+
+    const chunks: Buffer[] = [];
+    let total = 0;
+    if (req.body) {
+      const reader = req.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BODY) {
+          await reader.cancel();
+          return reply(TOO_LARGE, 413);
+        }
+        chunks.push(Buffer.from(value));
+      }
+    }
+
+    const raw = Buffer.concat(chunks);
     const question = readQuestion(raw);
     if (!question) return reply({ error: 'The body is not a call question.' }, 400);
 
